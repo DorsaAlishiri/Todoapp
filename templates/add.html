@@ -14,6 +14,13 @@
               oninput="document.getElementById('dc').textContent = this.value.length">{{ description }}</textarea>
     <small><span id="dc">{{ description|length }}</span> / 500</small>
 
+    <label for="priority">اولویت</label>
+    <select id="priority" name="priority">
+        {% for value, label in priority_labels.items() %}
+        <option value="{{ value }}"{% if value == selected_priority %} selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+    </select>
+
     <br>
     <button type="submit" class="btn-submit">ثبت وظیفه</button>
 </form>
