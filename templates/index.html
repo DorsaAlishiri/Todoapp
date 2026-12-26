@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block content %}
+<h2>وظایف ثبت‌شده</h2>
+
+{% if tasks %}
+    {% for task in tasks %}
+    <div class="card {{ 'done' if task['status'] == 'done' else '' }}">
+        <h3>{{ task["title"] }}</h3>
+        {% if task["description"] %}
+            <p>{{ task["description"] }}</p>
+        {% endif %}
+        <span class="badge {{ 'done' if task['status'] == 'done' else '' }}">
+            {{ labels.get(task["status"], task["status"]) }}
+        </span>
+        <div class="meta">شناسه: {{ task["id"] }} | زمان ایجاد: {{ task["created_at"] }}</div>
+
+        <div class="actions">
+            <form method="post" action="{{ url_for('toggle', task_id=task['id']) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" class="btn btn-toggle">
+                    {% if task["status"] == "done" %}برگرداندن به انجام‌نشده{% else %}علامت‌گذاری به‌عنوان انجام‌شده{% endif %}
+                </button>
+            </form>
+            <a class="btn btn-edit" href="{{ url_for('edit', task_id=task['id']) }}">ویرایش</a>
+            <form method="post" action="{{ url_for('delete', task_id=task['id']) }}"
+                  onsubmit="return confirm('آیا از حذف این وظیفه مطمئن هستید؟');">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" class="btn btn-delete">حذف</button>
+            </form>
+        </div>
+    </div>
+    {% endfor %}
+{% else %}
+    <div class="empty">هنوز وظیفه‌ای ثبت نشده است.</div>
+{% endif %}
+{% endblock %}

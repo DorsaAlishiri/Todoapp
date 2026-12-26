@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block content %}
+<h2>ویرایش وظیفه</h2>
+
+<form method="post" action="{{ url_for('edit', task_id=task_id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label for="title">عنوان (اجباری، حداکثر ۱۰۰ کاراکتر)</label>
+    <input type="text" id="title" name="title" value="{{ title }}" maxlength="100"
+           oninput="document.getElementById('tc').textContent = this.value.length">
+    <small><span id="tc">{{ title|length }}</span> / 100</small>
+
+    <label for="description">توضیحات (اختیاری، حداکثر ۵۰۰ کاراکتر)</label>
+    <textarea id="description" name="description" rows="4" maxlength="500"
+              oninput="document.getElementById('dc').textContent = this.value.length">{{ description }}</textarea>
+    <small><span id="dc">{{ description|length }}</span> / 500</small>
+
+    <br>
+    <button type="submit" class="btn-submit">ذخیره تغییرات</button>
+    <a href="{{ url_for('index') }}" class="btn-cancel">انصراف</a>
+</form>
+{% endblock %}
