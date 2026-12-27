@@ -390,6 +390,109 @@ class EndToEndTests(TodoTestCase):
         self.assertEqual(resp.status_code, 302)
         self.assertEqual(self.count(), 0)
 
+class PriorityTests(TodoTestCase):
+    """فاز سوم: قابلیت اولویت وظایف (Task Priority) و سازگاری با داده‌های نسخه قبلی."""
 
+    DEFAULT_OPTION_RE = re.compile(r'<option value="([a-z]+)" selected>')
+    OLD_SCHEMA = (
+        "CREATE TABLE tasks ("
+        "id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, "
+        "description TEXT, status TEXT NOT NULL DEFAULT 'pending', "
+        "created_at TEXT NOT NULL)"
+    )
+
+    def use_old_version_database(self):
+        """یک پایگاه داده با ساختار نسخه v1.0.0 (بدون ستون priority) می‌سازد و فعال می‌کند."""
+        handle = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        handle.close()
+        self.addCleanup(os.unlink, handle.name)
+        conn = sqlite3.connect(handle.name)
+        conn.execute(self.OLD_SCHEMA)
+        conn.executemany(
+            "INSERT INTO tasks (title, description, status, created_at) VALUES (?, ?, ?, ?)",
+            [("قدیمی اول", "توضیح اول", "pending", "2026-11-01 10:00:00"),
+             ("قدیمی دوم", "", "done", "2026-11-02 11:30:00"),
+             ("قدیمی سوم", "توضیح سوم", "pending", "2026-11-03 12:45:00")])
+        conn.commit()
+        conn.close()
+        database.DB_PATH = handle.name
+        return handle.name
+
+    def test_TC31_default_priority_is_medium(self):
+        """TC-31 ثبت وظیفه با اولویت پیش‌فرض: Medium اختصاص یابد و در دیتابیس ذخیره شود"""
+        # فرم افزودن باید Medium را از پیش انتخاب‌شده نشان دهد
+        form_html = self.text(self.client.get("/add"))
+        selected = self.DEFAULT_OPTION_RE.findall(form_html)
+        self.assertEqual(selected, ["medium"])
+        # ارسال فرم دقیقاً با مقدار پیش‌فرض همان فرم
+        resp = self.post("/add", {"title": "پیش‌فرض", "description": "",
+                                  "priority": selected[0]})
+        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(database.get_task(1)["priority"], "medium")
+        # اگر فیلد اولویت اصلاً ارسال نشود هم Medium ذخیره شود
+        self.post("/add", {"title": "بدون فیلد اولویت", "description": ""})
+        self.assertEqual(database.get_task(2)["priority"], "medium")
+        self.assertIn("Medium", self.text(self.client.get("/")))
+
+    def test_TC32_edit_priority_medium_to_high(self):
+        """TC-32 تغییر اولویت از Medium به High: ذخیره در دیتابیس و نمایش در فهرست"""
+        self.add("وظیفه برای ویرایش", "d")
+        self.assertEqual(database.get_task(1)["priority"], "medium")
+        resp = self.post("/edit/1", {"title": "وظیفه برای ویرایش", "description": "d",
+                                     "priority": "high"}, follow_redirects=True)
+        self.assertIn("با موفقیت ویرایش شد", self.text(resp))
+        self.assertEqual(database.get_task(1)["priority"], "high")
+        html = self.text(self.client.get("/"))
+        self.assertIn("High", html)
+        self.assertNotIn("Medium", html)
+
+    def test_TC33_upgrade_keeps_old_tasks_with_medium_priority(self):
+        """TC-33 ارتقا از ساختار نسخه قبلی: وظایف حفظ شوند و اولویت همه‌ی آن‌ها Medium باشد"""
+        self.use_old_version_database()
+        database.init_db()      # همان کاری که هنگام اجرای نسخه جدید انجام می‌شود
+        tasks = {t["id"]: t for t in database.get_all_tasks()}
+        self.assertEqual(len(tasks), 3)
+        self.assertEqual(tasks[1]["title"], "قدیمی اول")
+        self.assertEqual(tasks[1]["description"], "توضیح اول")
+        self.assertEqual(tasks[1]["created_at"], "2026-11-01 10:00:00")
+        self.assertEqual(tasks[2]["status"], "done")
+        self.assertTrue(all(t["priority"] == "medium" for t in tasks.values()))
+        html = self.text(self.client.get("/"))
+        for title in ("قدیمی اول", "قدیمی دوم", "قدیمی سوم"):
+            self.assertIn(title, html)
+        self.assertEqual(html.count("Medium"), 3)
+
+    def test_TC34_migration_is_repeatable_and_keeps_new_data(self):
+        """TC-34 اجرای مجدد مهاجرت بی‌خطر باشد و اولویت‌های تغییرداده‌شده را برنگرداند"""
+        self.use_old_version_database()
+        database.init_db()
+        database.update_task(1, "قدیمی اول", "توضیح اول", "high")
+        database.init_db()
+        database.init_db()
+        self.assertEqual(len(database.get_all_tasks()), 3)
+        self.assertEqual(database.get_task(1)["priority"], "high")
+        self.assertEqual(database.get_task(2)["priority"], "medium")
+        with database.db_session() as conn:
+            columns = [r["name"] for r in conn.execute("PRAGMA table_info(tasks)")]
+        self.assertEqual(columns.count("priority"), 1)
+
+    def test_TC35_invalid_priority_rejected(self):
+        """TC-35 اولویت نامعتبر (غیر از Low/Medium/High) در ثبت و ویرایش رد شود (EP)"""
+        for bad in ("urgent", "HIGH", "", "5"):
+            resp = self.post("/add", {"title": "x", "description": "", "priority": bad})
+            self.assertEqual(resp.status_code, 400, repr(bad))
+            self.assertIn("اولویت نامعتبر", self.text(resp))
+        self.assertEqual(self.count(), 0)
+        self.add("سالم")
+        resp = self.post("/edit/1", {"title": "تغییر", "description": "", "priority": "urgent"})
+        self.assertEqual(resp.status_code, 400)
+        task = database.get_task(1)
+        self.assertEqual((task["title"], task["priority"]), ("سالم", "medium"))
+        with self.assertRaises(ValueError):
+            database.add_task("x", "", "urgent")
+        for value, label in (("low", "Low"), ("medium", "Medium"), ("high", "High")):
+            self.post("/add", {"title": label, "description": "", "priority": value})
+        self.assertEqual([t["priority"] for t in database.get_all_tasks()][:3],
+                         ["high", "medium", "low"])
 if __name__ == "__main__":
     unittest.main(verbosity=2)

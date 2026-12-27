@@ -25,6 +25,12 @@ STATUS_LABELS = {
     database.STATUS_DONE: "انجام‌شده",
 }
 
+PRIORITY_LABELS = {
+    database.PRIORITY_LOW: "Low",
+    database.PRIORITY_MEDIUM: "Medium",
+    database.PRIORITY_HIGH: "High",
+}
+
 
 # ----------------------------------------------------------------- امنیت
 def get_csrf_token():
@@ -59,7 +65,7 @@ def has_control_chars(text, allow_newlines=False):
     )
 
 
-def validate_task(title, description):
+def validate_task(title, description, priority=None):
     """لیست خطاها را برمی‌گرداند؛ اگر خالی بود یعنی ورودی معتبر است."""
     errors = []
     if not title:
@@ -75,41 +81,62 @@ def validate_task(title, description):
         errors.append(f"توضیحات نباید بیشتر از {MAX_DESC_LEN} کاراکتر باشد.")
     elif has_control_chars(description, allow_newlines=True):
         errors.append("توضیحات شامل کاراکتر نامعتبر است.")
+
+    if priority is not None and priority not in database.PRIORITIES:
+        errors.append("اولویت نامعتبر است؛ یکی از Low، Medium یا High را انتخاب کنید.")
     return errors
 
 
 def read_form():
-    """عنوان و توضیحات فرم را (بدون فاصله‌های ابتدا و انتها) برمی‌گرداند."""
+    """
+    عنوان، توضیحات و اولویت فرم را برمی‌گرداند.
+    اگر فیلد اولویت در فرم نباشد، اولویت None است (یعنی «تعیین‌نشده»).
+    """
     title = request.form.get("title", "").strip()
     description = request.form.get("description", "").strip()
-    return title, description
+    priority = request.form.get("priority")
+    return title, description, priority
+
+
+def form_context(title, description, priority):
+    """متغیرهای مشترک قالب فرم‌ها (اولویت انتخاب‌شده و فهرست گزینه‌ها)."""
+    selected = priority if priority in database.PRIORITIES else database.DEFAULT_PRIORITY
+    return {
+        "title": title,
+        "description": description,
+        "selected_priority": selected,
+        "priority_labels": PRIORITY_LABELS,
+    }
 
 
 # ---------------------------------------------------------------- مسیرها
 @app.route("/")
 def index():
     tasks = database.get_all_tasks()
-    return render_template("index.html", tasks=tasks, labels=STATUS_LABELS)
+    return render_template("index.html", tasks=tasks, labels=STATUS_LABELS,
+                           priority_labels=PRIORITY_LABELS)
 
 
 @app.route("/add", methods=["GET", "POST"])
 def add():
     if request.method == "POST":
-        title, description = read_form()
-        errors = validate_task(title, description)
+        title, description, priority = read_form()
+        errors = validate_task(title, description, priority)
         if errors:
             for error in errors:
                 flash(error, "error")
             return (
-                render_template("add.html", title=title, description=description),
+                render_template("add.html",
+                                **form_context(title, description, priority)),
                 400,
             )
 
-        database.add_task(title, description)
+        database.add_task(title, description,
+                          priority or database.DEFAULT_PRIORITY)
         flash("وظیفه با موفقیت ثبت شد.", "success")
         return redirect(url_for("index"))
 
-    return render_template("add.html", title="", description="")
+    return render_template("add.html", **form_context("", "", None))
 
 
 @app.route("/edit/<int:task_id>", methods=["GET", "POST"])
@@ -120,19 +147,21 @@ def edit(task_id):
         return redirect(url_for("index"))
 
     if request.method == "POST":
-        title, description = read_form()
-        errors = validate_task(title, description)
+        title, description, priority = read_form()
+        errors = validate_task(title, description, priority)
         if errors:
             for error in errors:
                 flash(error, "error")
             return (
                 render_template(
-                    "edit.html", task_id=task_id, title=title, description=description
+                    "edit.html", task_id=task_id,
+                    **form_context(title, description, priority or task["priority"])
                 ),
                 400,
             )
 
-        if database.update_task(task_id, title, description):
+        # priority=None یعنی اولویت فعلی وظیفه حفظ شود
+        if database.update_task(task_id, title, description, priority):
             flash("وظیفه با موفقیت ویرایش شد.", "success")
         else:
             flash("وظیفه موردنظر وجود ندارد.", "error")
@@ -141,8 +170,7 @@ def edit(task_id):
     return render_template(
         "edit.html",
         task_id=task_id,
-        title=task["title"],
-        description=task["description"] or "",
+        **form_context(task["title"], task["description"] or "", task["priority"]),
     )
 
 
